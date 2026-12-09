@@ -66,7 +66,7 @@ def watermark_video(source, destination):
         "[0:v]scale=w='min(1920,iw)':h='min(1080,ih)':"
         "force_original_aspect_ratio=decrease:"
         "force_divisible_by=2[video];"
-        "[1:v]format=rgba,colorchannelmixer=aa=0.35[logo0];"
+        "[1:v]format=rgba,colorchannelmixer=aa=0.25[logo0];"
         "[logo0][video]scale2ref="
         "w=main_w*0.45:h=main_h*0.35:"
         "force_original_aspect_ratio=decrease[logo][base];"

@@ -25,38 +25,28 @@ app = FastAPI()
 telegram_app = Application.builder().token(TOKEN).build()
 
 
+
+WATERMARK_PATH = os.path.join(os.path.dirname(__file__), "Sticker.png")
+
+
+
+WATERMARK_PATH = os.path.join(os.path.dirname(__file__), "Sticker.png")
+
+
 def watermark_photo(source, destination):
     image = Image.open(source).convert("RGBA")
-    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
+    logo = Image.open(WATERMARK_PATH).convert("RGBA")
 
-    font_size = max(24, image.width // 18)
+    logo.thumbnail((
+        int(image.width * 0.45),
+        int(image.height * 0.35)
+    ))
 
-    try:
-        font = ImageFont.truetype(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            font_size
-        )
-    except OSError:
-        font = ImageFont.load_default()
+    x = (image.width - logo.width) // 2
+    y = (image.height - logo.height) // 2
 
-    text = "INFO TRAFIC IASI"
-    x = image.width // 2
-    y = image.height // 2
-
-    draw.text(
-        (x, y),
-        text,
-        font=font,
-        fill=(255, 255, 255, 85),
-        stroke_width=max(1, font_size // 18),
-        stroke_fill=(0, 0, 0, 45),
-        anchor="mm"
-    )
-
-    result = Image.alpha_composite(image, overlay)
-    result.convert("RGB").save(destination, quality=92)
-
+    image.alpha_composite(logo, (x, y))
+    image.convert("RGB").save(destination, quality=92)
 
 
 def watermark_video(source, destination):
@@ -65,21 +55,23 @@ def watermark_video(source, destination):
     command = [
         ffmpeg, "-y",
         "-i", source,
-        "-vf",
-        "drawtext=text='INFO TRAFIC IASI':"
-        "fontcolor=white@0.30:"
-        "fontsize=h/18:"
-        "borderw=2:"
-        "bordercolor=black@0.18:"
-        "x=(w-text_w)/2:"
-        "y=(h-text_h)/2:"
-        "font='DejaVu Sans'",
+        "-loop", "1",
+        "-i", WATERMARK_PATH,
+        "-filter_complex",
+        "[1:v][0:v]scale2ref="
+        "w=main_w*0.45:h=main_h*0.35:"
+        "force_original_aspect_ratio=decrease[logo][base];"
+        "[base][logo]overlay=(W-w)/2:(H-h)/2:"
+        "format=auto:shortest=1[out]",
+        "-map", "[out]",
+        "-map", "0:a?",
         "-c:v", "libx264",
         "-preset", "ultrafast",
         "-crf", "26",
         "-c:a", "aac",
         "-b:a", "128k",
         "-movflags", "+faststart",
+        "-shortest",
         destination
     ]
 

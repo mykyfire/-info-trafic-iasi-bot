@@ -1,0 +1,209 @@
+
+import os
+import tempfile
+import logging
+import asyncio
+import subprocess
+
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+import imageio_ffmpeg
+
+from fastapi import FastAPI, Request, HTTPException
+from telegram import Update
+from telegram.ext import Application, MessageHandler, ContextTypes, filters
+
+TOKEN = os.environ["BOT_TOKEN"]
+WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
+RENDER_URL = os.environ["RENDER_EXTERNAL_URL"]
+
+MAX_DOWNLOAD = 20 * 1024 * 1024
+
+logging.basicConfig(level=logging.INFO)
+app = FastAPI()
+
+telegram_app = Application.builder().token(TOKEN).build()
+
+
+def watermark_photo(source, destination):
+    image = Image.open(source).convert("RGBA")
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    font_size = max(24, image.width // 18)
+
+    try:
+        font = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            font_size
+        )
+    except OSError:
+        font = ImageFont.load_default()
+
+    text = "INFO TRAFIC IASI"
+    x = image.width // 2
+    y = image.height // 2
+
+    draw.text(
+        (x, y),
+        text,
+        font=font,
+        fill=(255, 255, 255, 85),
+        stroke_width=max(1, font_size // 18),
+        stroke_fill=(0, 0, 0, 45),
+        anchor="mm"
+    )
+
+    result = Image.alpha_composite(image, overlay)
+    result.convert("RGB").save(destination, quality=92)
+
+
+def watermark_video(source, destination):
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+    command = [
+        ffmpeg, "-y",
+        "-i", source,
+        "-vf",
+        "drawtext=text='INFO TRAFIC IASI':"
+        "fontcolor=white@0.30:"
+        "fontsize=h/18:"
+        "borderw=2:"
+        "bordercolor=black@0.18:"
+        "x=(w-text_w)/2:"
+        "y=(h-text_h)/2",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "26",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-movflags", "+faststart",
+        destination
+    ]
+
+    subprocess.run(
+        command,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=240
+    )
+
+
+async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+
+    if not message or not message.chat:
+        return
+
+    if message.chat.type not in ("group", "supergroup"):
+        return
+
+    is_photo = bool(message.photo)
+    is_video = bool(message.video)
+
+    if not is_photo and not is_video:
+        return
+
+    media = message.photo[-1] if is_photo else message.video
+
+    if media.file_size and media.file_size > MAX_DOWNLOAD:
+        logging.warning("Fisier peste limita de 20 MB. Original pastrat.")
+        return
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        original = str(Path(temp_dir) / "original")
+        output = str(Path(temp_dir) / ("rezultat.jpg" if is_photo else "rezultat.mp4"))
+
+        try:
+            telegram_file = await context.bot.get_file(media.file_id)
+            await telegram_file.download_to_drive(original)
+
+            if is_photo:
+                await asyncio.to_thread(
+                    watermark_photo, original, output
+                )
+
+                with open(output, "rb") as photo:
+                    await context.bot.send_photo(
+                        chat_id=message.chat_id,
+                        photo=photo,
+                        caption=message.caption
+                    )
+
+            else:
+                await asyncio.to_thread(
+                    watermark_video, original, output
+                )
+
+                if os.path.getsize(output) > 50 * 1024 * 1024:
+                    logging.warning("Rezultatul depaseste 50 MB. Original pastrat.")
+                    return
+
+                with open(output, "rb") as video:
+                    await context.bot.send_video(
+                        chat_id=message.chat_id,
+                        video=video,
+                        caption=message.caption,
+                        supports_streaming=True
+                    )
+
+            # Originalul se sterge numai dupa publicarea reusita.
+            await message.delete()
+
+        except Exception:
+            logging.exception("Eroare la procesarea materialului. Original pastrat.")
+
+
+telegram_app.add_handler(
+    MessageHandler(filters.PHOTO | filters.VIDEO, process_media)
+)
+
+
+@app.on_event("startup")
+async def startup():
+    await telegram_app.initialize()
+    await telegram_app.start()
+
+    await telegram_app.bot.set_webhook(
+        url=f"{RENDER_URL}/telegram",
+        secret_token=WEBHOOK_SECRET,
+        allowed_updates=Update.ALL_TYPES
+    )
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await telegram_app.stop()
+    await telegram_app.shutdown()
+
+
+@app.get("/")
+async def health():
+    return {"status": "online"}
+
+
+@app.post("/telegram")
+async def telegram_webhook(request: Request):
+    supplied_secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token"
+    )
+
+    if supplied_secret != WEBHOOK_SECRET:
+        raise HTTPException(status_code=403)
+
+    data = await request.json()
+    update = Update.de_json(data, telegram_app.bot)
+    await telegram_app.process_update(update)
+
+    return {"ok": True}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )

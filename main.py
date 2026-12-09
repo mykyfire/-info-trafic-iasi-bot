@@ -1,36 +1,40 @@
 
 import os
-import tempfile
-import logging
 import asyncio
+import logging
+import tempfile
 import subprocess
 
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from contextlib import asynccontextmanager
+
+from PIL import Image
 import imageio_ffmpeg
 
 from fastapi import FastAPI, Request, HTTPException
 from telegram import Update
 from telegram.ext import Application, MessageHandler, ContextTypes, filters
 
-TOKEN = os.environ["BOT_TOKEN"]
-WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
-RENDER_URL = os.environ["RENDER_EXTERNAL_URL"]
+# CONFIGURARE
+TOKEN = os.getenv("BOT_TOKEN", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+RENDER_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip()
+
+BASE_DIR = Path(__file__).resolve().parent
+WATERMARK_PATH = BASE_DIR / "Sticker.png"
 
 MAX_DOWNLOAD = 20 * 1024 * 1024
+MAX_UPLOAD = 50 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO)
-app = FastAPI()
 
-telegram_app = Application.builder().token(TOKEN).build()
+# Ascundem URL-urile care pot conține tokenul botului.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
+telegram_app = None
 
-
-WATERMARK_PATH = os.path.join(os.path.dirname(__file__), "Sticker.png")
-
-
-
-WATERMARK_PATH = os.path.join(os.path.dirname(__file__), "Sticker.png")
+seen_updates = set()
+background_tasks = set()
 
 
 def watermark_photo(source, destination):
@@ -54,13 +58,14 @@ def watermark_video(source, destination):
 
     command = [
         ffmpeg, "-y",
-        "-i", source,
+        "-i", str(source),
         "-loop", "1",
-        "-i", WATERMARK_PATH,
+        "-i", str(WATERMARK_PATH),
         "-filter_complex",
         "[1:v][0:v]scale2ref="
         "w=main_w*0.45:h=main_h*0.35:"
-        "force_original_aspect_ratio=decrease[logo][base];"
+        "force_original_aspect_ratio=decrease"
+        "[logo][base];"
         "[base][logo]overlay=(W-w)/2:(H-h)/2:"
         "format=auto:shortest=1[out]",
         "-map", "[out]",
@@ -72,27 +77,29 @@ def watermark_video(source, destination):
         "-b:a", "128k",
         "-movflags", "+faststart",
         "-shortest",
-        destination
+        str(destination)
     ]
 
     subprocess.run(
         command,
         check=True,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         timeout=240
     )
+
 
 async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
 
     if not message or not message.chat:
         return
-        
-    if message.from_user and message.from_user.is_bot:
-        return
-    
+
     if message.chat.type not in ("group", "supergroup"):
+        return
+
+    # Nu procesăm mesajele trimise de boți.
+    if message.from_user and message.from_user.is_bot:
         return
 
     is_photo = bool(message.photo)
@@ -104,16 +111,25 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     media = message.photo[-1] if is_photo else message.video
 
     if media.file_size and media.file_size > MAX_DOWNLOAD:
-        logging.warning("Fisier peste limita de 20 MB. Original pastrat.")
+        logging.warning("Fișier peste 20 MB. Originalul rămâne în grup.")
+        return
+
+    if not WATERMARK_PATH.exists():
+        logging.error("Nu găsesc Sticker.png!")
         return
 
     with tempfile.TemporaryDirectory() as temp_dir:
-        original = str(Path(temp_dir) / "original")
-        output = str(Path(temp_dir) / ("rezultat.jpg" if is_photo else "rezultat.mp4"))
+        original = Path(temp_dir) / (
+            "original.jpg" if is_photo else "original.mp4"
+        )
+
+        output = Path(temp_dir) / (
+            "rezultat.jpg" if is_photo else "rezultat.mp4"
+        )
 
         try:
             telegram_file = await context.bot.get_file(media.file_id)
-            await telegram_file.download_to_drive(original)
+            await telegram_file.download_to_drive(str(original))
 
             if is_photo:
                 await asyncio.to_thread(
@@ -124,7 +140,8 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await context.bot.send_photo(
                         chat_id=message.chat_id,
                         photo=photo,
-                        caption=message.caption
+                        caption=message.caption,
+                        caption_entities=message.caption_entities
                     )
 
             else:
@@ -132,8 +149,11 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     watermark_video, original, output
                 )
 
-                if os.path.getsize(output) > 50 * 1024 * 1024:
-                    logging.warning("Rezultatul depaseste 50 MB. Original pastrat.")
+                if output.stat().st_size > MAX_UPLOAD:
+                    logging.warning(
+                        "Videoclipul rezultat depășește 50 MB. "
+                        "Originalul rămâne în grup."
+                    )
                     return
 
                 with open(output, "rb") as video:
@@ -141,50 +161,80 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         chat_id=message.chat_id,
                         video=video,
                         caption=message.caption,
+                        caption_entities=message.caption_entities,
                         supports_streaming=True
                     )
 
-            # Originalul se sterge numai dupa publicarea reusita.
+            # Ștergem originalul numai după publicarea reușită.
             await message.delete()
 
+            logging.info("Material procesat și publicat cu succes.")
+
         except Exception:
-            logging.exception("Eroare la procesarea materialului. Original pastrat.")
+            logging.exception(
+                "Eroare la procesarea materialului. Originalul a fost păstrat."
+            )
 
 
-telegram_app.add_handler(
-    MessageHandler(filters.PHOTO | filters.VIDEO, process_media)
-)
+async def process_safely(update):
+    try:
+        await telegram_app.process_update(update)
+    except Exception:
+        logging.exception("Eroare la procesarea actualizării Telegram.")
 
 
-@app.on_event("startup")
-async def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global telegram_app
+
+    if not TOKEN:
+        raise RuntimeError("Lipsește variabila BOT_TOKEN.")
+
+    if not WEBHOOK_SECRET:
+        raise RuntimeError("Lipsește variabila WEBHOOK_SECRET.")
+
+    if not RENDER_URL:
+        raise RuntimeError("Lipsește adresa RENDER_EXTERNAL_URL.")
+
+    if not WATERMARK_PATH.exists():
+        raise RuntimeError("Fișierul Sticker.png nu există.")
+
+    telegram_app = Application.builder().token(TOKEN).build()
+
+    telegram_app.add_handler(
+        MessageHandler(
+            filters.PHOTO | filters.VIDEO,
+            process_media
+        )
+    )
+
     await telegram_app.initialize()
     await telegram_app.start()
 
     await telegram_app.bot.set_webhook(
-            info = await telegram_app.bot.get_webhook_info()
-    logging.info("WEBHOOK URL: %s", info.url)
-    logging.info("WEBHOOK PENDING: %s | LAST ERROR: %s", info.pending_update_count, info.last_error_message)
         url=f"{RENDER_URL}/telegram",
         secret_token=WEBHOOK_SECRET,
-        allowed_updates=Update.ALL_TYPES
+        allowed_updates=["message"]
     )
 
+    info = await telegram_app.bot.get_webhook_info()
 
-@app.on_event("shutdown")
-async def shutdown():
+    logging.info("WEBHOOK CONFIGURAT")
+    logging.info("WEBHOOK PENDING: %s", info.pending_update_count)
+    logging.info("WEBHOOK LAST ERROR: %s", info.last_error_message)
+
+    yield
+
     await telegram_app.stop()
     await telegram_app.shutdown()
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/")
 async def health():
     return {"status": "online"}
-
-
-
-seen_updates = set()
-updates_in_progress = set()
 
 
 @app.post("/telegram")
@@ -202,28 +252,22 @@ async def telegram_webhook(request: Request):
     if update_id is None:
         return {"ok": True}
 
-    if update_id in seen_updates or update_id in updates_in_progress:
+    if update_id in seen_updates:
         return {"ok": True}
 
+    seen_updates.add(update_id)
+
+    if len(seen_updates) > 10000:
+        seen_updates.clear()
+        seen_updates.add(update_id)
+
     update = Update.de_json(data, telegram_app.bot)
-    updates_in_progress.add(update_id)
 
-    async def process_safely():
-        try:
-            await telegram_app.process_update(update)
-        except Exception:
-            logging.exception("Eroare la procesarea update-ului Telegram.")
-        finally:
-            updates_in_progress.discard(update_id)
-            seen_updates.add(update_id)
-
-            if len(seen_updates) > 10000:
-                seen_updates.clear()
-
-    asyncio.create_task(process_safely())
+    task = asyncio.create_task(process_safely(update))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
 
     return {"ok": True}
-
 
 
 if __name__ == "__main__":

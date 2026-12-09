@@ -162,6 +162,9 @@ async def startup():
     await telegram_app.start()
 
     await telegram_app.bot.set_webhook(
+            info = await telegram_app.bot.get_webhook_info()
+    logging.info("WEBHOOK URL: %s", info.url)
+    logging.info("WEBHOOK PENDING: %s | LAST ERROR: %s", info.pending_update_count, info.last_error_message)
         url=f"{RENDER_URL}/telegram",
         secret_token=WEBHOOK_SECRET,
         allowed_updates=Update.ALL_TYPES

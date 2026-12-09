@@ -40,6 +40,7 @@ background_tasks = set()
 def watermark_photo(source, destination):
     image = Image.open(source).convert("RGBA")
     logo = Image.open(WATERMARK_PATH).convert("RGBA")
+    logo.putalpha(logo.getchannel("A").point(lambda p: int(p * 0.80)))
 
     logo.thumbnail((
         int(image.width * 0.45),
@@ -62,7 +63,8 @@ def watermark_video(source, destination):
         "-loop", "1",
         "-i", str(WATERMARK_PATH),
         "-filter_complex",
-        "[1:v][0:v]scale2ref="
+        "[1:v]format=rgba,colorchannelmixer=aa=0.80[logo0];"
+        "[logo0][0:v]scale2ref="
         "w=main_w*0.45:h=main_h*0.35:"
         "force_original_aspect_ratio=decrease"
         "[logo][base];"

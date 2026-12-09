@@ -58,6 +58,7 @@ def watermark_photo(source, destination):
     result.convert("RGB").save(destination, quality=92)
 
 
+
 def watermark_video(source, destination):
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -71,9 +72,10 @@ def watermark_video(source, destination):
         "borderw=2:"
         "bordercolor=black@0.18:"
         "x=(w-text_w)/2:"
-        "y=(h-text_h)/2",
+        "y=(h-text_h)/2:"
+        "font='DejaVu Sans'",
         "-c:v", "libx264",
-        "-preset", "veryfast",
+        "-preset", "ultrafast",
         "-crf", "26",
         "-c:a", "aac",
         "-b:a", "128k",
@@ -88,7 +90,6 @@ def watermark_video(source, destination):
         stderr=subprocess.DEVNULL,
         timeout=240
     )
-
 
 async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message

@@ -88,7 +88,10 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not message or not message.chat:
         return
-
+        
+    if message.from_user and message.from_user.is_bot:
+        return
+    
     if message.chat.type not in ("group", "supergroup"):
         return
 
@@ -176,6 +179,11 @@ async def health():
     return {"status": "online"}
 
 
+
+seen_updates = set()
+updates_in_progress = set()
+
+
 @app.post("/telegram")
 async def telegram_webhook(request: Request):
     supplied_secret = request.headers.get(
@@ -186,10 +194,33 @@ async def telegram_webhook(request: Request):
         raise HTTPException(status_code=403)
 
     data = await request.json()
+    update_id = data.get("update_id")
+
+    if update_id is None:
+        return {"ok": True}
+
+    if update_id in seen_updates or update_id in updates_in_progress:
+        return {"ok": True}
+
     update = Update.de_json(data, telegram_app.bot)
-    await telegram_app.process_update(update)
+    updates_in_progress.add(update_id)
+
+    async def process_safely():
+        try:
+            await telegram_app.process_update(update)
+        except Exception:
+            logging.exception("Eroare la procesarea update-ului Telegram.")
+        finally:
+            updates_in_progress.discard(update_id)
+            seen_updates.add(update_id)
+
+            if len(seen_updates) > 10000:
+                seen_updates.clear()
+
+    asyncio.create_task(process_safely())
 
     return {"ok": True}
+
 
 
 if __name__ == "__main__":

@@ -103,8 +103,8 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     # Nu procesăm mesajele trimise de boți.
-    if message.from_user and message.from_user.is_bot:
-        return
+    if message.from_user and message.from_user.is_bot and not message.sender_chat:
+    return
 
     is_photo = bool(message.photo)
     is_video = bool(message.video)

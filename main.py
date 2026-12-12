@@ -75,6 +75,8 @@ def watermark_video(source, destination):
         "-map", "[out]",
         "-map", "0:a?",
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-profile:v", "high",
         "-preset", "ultrafast",
         "-crf", "26",
         "-c:a", "aac",

@@ -21,6 +21,7 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip()
 ARCHIVE_CHAT_ID = int(os.getenv("ARCHIVE_CHAT_ID", "0"))
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0"))
+
 BASE_DIR = Path(__file__).resolve().parent
 WATERMARK_PATH = BASE_DIR / "Sticker.png"
 

@@ -19,7 +19,7 @@ from telegram.ext import Application, MessageHandler, ContextTypes, filters
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip()
-
+ARCHIVE_CHAT_ID = int(os.getenv("ARCHIVE_CHAT_ID", "0"))
 BASE_DIR = Path(__file__).resolve().parent
 WATERMARK_PATH = BASE_DIR / "Sticker.png"
 
@@ -115,7 +115,17 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     media = message.photo[-1] if is_photo else message.video
-
+    if ARCHIVE_CHAT_ID:
+        try:
+            await context.bot.copy_message(
+                chat_id=ARCHIVE_CHAT_ID,
+                from_chat_id=message.chat_id,
+                message_id=message.message_id
+            )
+            logging.info("Original salvat în arhivă.")
+        except Exception:
+            logging.exception("Eroare la arhivarea originalului.")
+            return
     if media.file_size and media.file_size > MAX_DOWNLOAD:
         logging.warning("Fișier peste 20 MB. Originalul rămâne în grup.")
         return
@@ -136,7 +146,8 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             telegram_file = await context.bot.get_file(media.file_id)
             await telegram_file.download_to_drive(str(original))
-
+            await message.delete()
+            logging.info("Original șters din grup după arhivare.")
             if is_photo:
                 await asyncio.to_thread(
                     watermark_photo, original, output
@@ -171,17 +182,15 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         supports_streaming=True
                     )
 
-            # Ștergem originalul numai după publicarea reușită.
-            await message.delete()
+            
+            
 
             logging.info("Material procesat și publicat cu succes.")
 
         except Exception:
             logging.exception(
-                "Eroare la procesarea materialului. Originalul a fost păstrat."
+                "Eroare la procesarea materialului. Originalul este disponibil în arhiva privată."
             )
-
-
 async def process_safely(update):
     try:
         await telegram_app.process_update(update)

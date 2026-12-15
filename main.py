@@ -120,15 +120,48 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if ARCHIVE_CHAT_ID:
         try:
-            await context.bot.copy_message(
+            if message.sender_chat:
+                sender_name = message.sender_chat.title
+                sender_username = message.sender_chat.username
+                sender_id = message.sender_chat.id
+            elif message.from_user:
+                sender_name = message.from_user.full_name
+                sender_username = message.from_user.username
+                sender_id = message.from_user.id
+            else:
+                sender_name = "Necunoscut"
+                sender_username = None
+                sender_id = "Necunoscut"
+
+            username = (
+                f"@{sender_username}"
+                if sender_username else "Indisponibil"
+            )
+
+            archive_message = await context.bot.copy_message(
                 chat_id=ARCHIVE_CHAT_ID,
                 from_chat_id=message.chat_id,
                 message_id=message.message_id
             )
+
+            await context.bot.send_message(
+                chat_id=ARCHIVE_CHAT_ID,
+                reply_to_message_id=archive_message.message_id,
+                text=(
+                    "📁 INFORMATII POSTARE ORIGINALA\n\n"
+                    f"👤 Expeditor: {sender_name}\n"
+                    f"🔹 Username: {username}\n"
+                    f"🆔 ID: {sender_id}\n"
+                    f"📅 Data: {message.date.strftime('%d.%m.%Y %H:%M UTC')}\n"
+                    f"📍 Grup: {message.chat.title}"
+                )
+            )
+
             logging.info("Original salvat in arhiva.")
         except Exception:
             logging.exception("Eroare la arhivarea originalului.")
             return
+
 
     if media.file_size and media.file_size > MAX_DOWNLOAD:
         size_mb = media.file_size / (1024 * 1024)

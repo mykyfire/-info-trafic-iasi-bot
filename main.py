@@ -20,6 +20,7 @@ TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL", "").strip()
 ARCHIVE_CHAT_ID = int(os.getenv("ARCHIVE_CHAT_ID", "0"))
+ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0"))
 BASE_DIR = Path(__file__).resolve().parent
 WATERMARK_PATH = BASE_DIR / "Sticker.png"
 
@@ -126,7 +127,25 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             logging.exception("Eroare la arhivarea originalului.")
             return
-    if media.file_size and media.file_size > MAX_DOWNLOAD:
+   if media.file_size and media.file_size > MAX_DOWNLOAD:
+        size_mb = media.file_size / (1024 * 1024)
+
+        if ADMIN_CHAT_ID:
+            try:
+                await context.bot.send_message(
+                    chat_id=ADMIN_CHAT_ID,
+                    text=(
+                        "⚠️ MATERIAL FĂRĂ LOGO\n\n"
+                        f"Grup: {message.chat.title}\n"
+                        f"Dimensiune: {size_mb:.1f} MB\n"
+                        "❌ Fișierul depășește limita de 20 MB.\n"
+                        "📁 Verifică arhiva privată.\n\n"
+                        f"Postare: https://t.me/c/{str(message.chat_id)[4:]}/{message.message_id}"
+                    )
+                )
+            except Exception:
+                logging.exception("Eroare la trimiterea notificării.")
+
         logging.warning("Fișier peste 20 MB. Originalul rămâne în grup.")
         return
 

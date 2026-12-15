@@ -117,6 +117,7 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     media = message.photo[-1] if is_photo else message.video
+
     if ARCHIVE_CHAT_ID:
         try:
             await context.bot.copy_message(
@@ -124,11 +125,12 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 from_chat_id=message.chat_id,
                 message_id=message.message_id
             )
-            logging.info("Original salvat în arhivă.")
+            logging.info("Original salvat in arhiva.")
         except Exception:
             logging.exception("Eroare la arhivarea originalului.")
             return
-   if media.file_size and media.file_size > MAX_DOWNLOAD:
+
+    if media.file_size and media.file_size > MAX_DOWNLOAD:
         size_mb = media.file_size / (1024 * 1024)
 
         if ADMIN_CHAT_ID:
@@ -136,18 +138,18 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(
                     chat_id=ADMIN_CHAT_ID,
                     text=(
-                        "⚠️ MATERIAL FĂRĂ LOGO\n\n"
+                        "⚠️ MATERIAL FARA LOGO\n\n"
                         f"Grup: {message.chat.title}\n"
                         f"Dimensiune: {size_mb:.1f} MB\n"
-                        "❌ Fișierul depășește limita de 20 MB.\n"
-                        "📁 Verifică arhiva privată.\n\n"
+                        "❌ Fisierul depaseste limita de 20 MB.\n"
+                        "📁 Verifica arhiva privata.\n\n"
                         f"Postare: https://t.me/c/{str(message.chat_id)[4:]}/{message.message_id}"
                     )
                 )
             except Exception:
-                logging.exception("Eroare la trimiterea notificării.")
+                logging.exception("Eroare la trimiterea notificarii.")
 
-        logging.warning("Fișier peste 20 MB. Originalul rămâne în grup.")
+        logging.warning("Fisier peste 20 MB. Originalul ramane in grup.")
         return
 
     if not WATERMARK_PATH.exists():

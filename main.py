@@ -93,7 +93,7 @@ def watermark_video(source, destination):
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        timeout=240
+        timeout=600
     )
 
 
@@ -198,22 +198,33 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "rezultat.jpg" if is_photo else "rezultat.mp4"
         )
 
+        
+        from telegram.error import BadRequest, NetworkError
+
+        original_deleted = False
+        sending = False
+
         try:
             telegram_file = await context.bot.get_file(media.file_id)
             await telegram_file.download_to_drive(str(original))
+
             await message.delete()
-            logging.info("Original șters din grup după arhivare.")
+            original_deleted = True
+            logging.info("Original sters din grup dupa arhivare.")
+
             if is_photo:
                 await asyncio.to_thread(
                     watermark_photo, original, output
                 )
 
                 with open(output, "rb") as photo:
+                    sending = True
                     await context.bot.send_photo(
                         chat_id=message.chat_id,
                         photo=photo,
                         caption=message.caption,
-                        caption_entities=message.caption_entities
+                        caption_entities=message.caption_entities,
+                        write_timeout=120
                     )
 
             else:
@@ -222,30 +233,87 @@ async def process_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
 
                 if output.stat().st_size > MAX_UPLOAD:
-                    logging.warning(
-                        "Videoclipul rezultat depășește 50 MB. "
-                        "Originalul rămâne în grup."
+                    raise RuntimeError(
+                        "Videoclipul rezultat depaseste 50 MB."
                     )
-                    return
 
                 with open(output, "rb") as video:
+                    sending = True
                     await context.bot.send_video(
                         chat_id=message.chat_id,
                         video=video,
                         caption=message.caption,
                         caption_entities=message.caption_entities,
-                        supports_streaming=True
+                        supports_streaming=True,
+                        write_timeout=120
                     )
 
-            
-            
+        except Exception as e:
+            logging.exception("Eroare la procesarea materialului.")
 
-            logging.info("Material procesat și publicat cu succes.")
+            status = "Stergerea originalului nu a fost confirmata."
 
-        except Exception:
-            logging.exception(
-                "Eroare la procesarea materialului. Originalul este disponibil în arhiva privată."
-            )
+            if original_deleted:
+                status = "Originalul este disponibil in arhiva."
+
+                uncertain = (
+                    sending
+                    and isinstance(e, NetworkError)
+                    and not isinstance(e, BadRequest)
+                )
+
+                if uncertain:
+                    status = (
+                        "Publicare neconfirmata. Verifica grupul "
+                        "si arhiva pentru a evita duplicatele."
+                    )
+                else:
+                    try:
+                        if is_photo:
+                            await context.bot.send_photo(
+                                chat_id=message.chat_id,
+                                photo=media.file_id,
+                                caption=message.caption,
+                                caption_entities=message.caption_entities
+                            )
+                        else:
+                            await context.bot.send_video(
+                                chat_id=message.chat_id,
+                                video=media.file_id,
+                                caption=message.caption,
+                                caption_entities=message.caption_entities
+                            )
+
+                        status = "Originalul a fost republicat fara logo."
+                        logging.info(status)
+
+                    except Exception:
+                        logging.exception(
+                            "Republicarea originalului a esuat."
+                        )
+                        status = "Republicare esuata. Verifica arhiva."
+
+            if ADMIN_CHAT_ID:
+                try:
+                    await context.bot.send_message(
+                        chat_id=ADMIN_CHAT_ID,
+                        text=(
+                            "⚠️ EROARE WATERMARK\n\n"
+                            f"Grup: {message.chat.title}\n"
+                            f"Mesaj ID: {message.message_id}\n"
+                            f"Eroare: {type(e).__name__}\n\n"
+                            f"{status}"
+                        )
+                    )
+                except Exception:
+                    logging.exception("Notificarea adminului a esuat.")
+
+            return
+
+        logging.info("Material procesat si publicat cu succes.")
+
+
+
 async def process_safely(update):
     try:
         await telegram_app.process_update(update)
